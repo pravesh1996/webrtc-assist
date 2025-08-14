@@ -1,0 +1,32 @@
+<!doctype html><meta charset="utf-8"><title>Video Assist</title>
+<video id="preview" playsinline autoplay muted style="width:100%;max-width:420px;"></video>
+<script>
+  const SIGNAL_URL = 'wss://d2a88791d6a0.ngrok-free.app'; // prod: wss://
+  const q = new URL(location.href).searchParams;
+  const roomId = q.get('room'); const token = q.get('token');
+
+  const pc = new RTCPeerConnection({iceServers:[{urls:'stun:stun.l.google.com:19302'}]});
+  const ws = new WebSocket(SIGNAL_URL);
+  ws.onopen = () => ws.send(JSON.stringify({ type:'JOIN_AS_PUBLISHER', roomId, token }));
+  function signal(to, payload){ ws.send(JSON.stringify({ type:'SIGNAL', roomId, to, payload })); }
+
+  async function start() {
+    const stream = await navigator.mediaDevices.getUserMedia({ video:true, audio:false });
+    preview.srcObject = stream;
+    stream.getTracks().forEach(t => pc.addTrack(t, stream));
+    pc.onicecandidate = e => e.candidate && signal('viewer', { candidate: e.candidate });
+    const offer = await pc.createOffer({ offerToReceiveVideo:false, offerToReceiveAudio:false });
+    await pc.setLocalDescription(offer);
+    signal('viewer', { sdp: pc.localDescription });
+  }
+
+  ws.onmessage = async (ev) => {
+    const m = JSON.parse(ev.data);
+    if (m.type === 'JOIN_OK') start();
+    if (m.type === 'SIGNAL' && m.payload) {
+      const p = m.payload;
+      if (p.sdp?.type === 'answer') await pc.setRemoteDescription(p.sdp);
+      if (p.candidate) await pc.addIceCandidate(p.candidate);
+    }
+  };
+</script>
